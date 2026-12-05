@@ -3,7 +3,6 @@ use crate::rclone;
 use crate::scanner;
 use crate::state::{AppState, FrozenScan, OperationState, RunSummary, ScanSummary};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, State};
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -109,7 +108,6 @@ pub fn scan_backup_root(state: State<AppState>) -> Result<ScanSummary, String> {
     let frozen = FrozenScan {
         scan_id: scan_id.clone(),
         backup_root: real.clone(),
-        files,
         summary: summary.clone(),
         files_from_path: Some(temp_path),
     };

@@ -55,7 +55,6 @@ pub struct PersistedState {
 pub struct FrozenScan {
     pub scan_id: String,
     pub backup_root: PathBuf,
-    pub files: Vec<String>, // relative paths
     pub summary: ScanSummary,
     pub files_from_path: Option<PathBuf>,
 }

@@ -16,7 +16,7 @@ pub fn run() {
             let temp = config::temp_dir();
             config::ensure_dirs(&app_data, &temp);
             let persisted = config::load_state(&app_data);
-            let mut st = AppState::new(app_data.clone(), temp);
+            let st = AppState::new(app_data.clone(), temp);
             {
                 let mut inner = st.inner.lock().unwrap();
                 if let Some(br) = persisted.backup_root {
