@@ -264,22 +264,20 @@ async fn do_run(app: AppHandle, state: State<'_, AppState>, dry_run: bool) -> Re
         let mut st = state.inner.lock().unwrap();
         st.child = Some(child);
     }
-    // read stdout lines
     let app_clone = app.clone();
-    let mut transferred = 0usize;
     let mut errors: Vec<String> = Vec::new();
+    // drain stdout concurrently
     if let Some(out) = stdout {
-        use tokio::io::{AsyncBufReadExt, BufReader};
-        let mut reader = BufReader::new(out).lines();
-        while let Ok(Some(line)) = reader.next_line().await {
-            let _ = app_clone.emit("rclone-progress", line.clone());
-            // parse transferred count? rclone stats line; keep simple
-            if line.to_lowercase().contains("error") {
-                errors.push(line.clone());
+        let appc = app_clone.clone();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncBufReadExt, BufReader};
+            let mut reader = BufReader::new(out).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let _ = appc.emit("rclone-progress", line);
             }
-        }
+        });
     }
-    // read stderr
+    // read stderr (progress) in this task
     if let Some(err) = stderr {
         use tokio::io::{AsyncBufReadExt, BufReader};
         let mut reader = BufReader::new(err).lines();
@@ -309,7 +307,7 @@ async fn do_run(app: AppHandle, state: State<'_, AppState>, dry_run: bool) -> Re
     let run_id = uuid::Uuid::new_v4().to_string();
     let summary = RunSummary {
         run_id: run_id.clone(),
-        transferred,
+        transferred: 0,
         skipped: 0,
         errors: errors.len(),
         error_details: errors.clone(),
