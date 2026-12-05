@@ -30,6 +30,8 @@ npm run tauri build
 5. Copy the generated Client ID and Client secret into the app's Auth section.
 6. In the app, click Authenticate to complete browser-based sign-in.
 
+If you see `Error 403: access_denied`, add your Google account as a Test user on the OAuth consent screen (APIs & Services → OAuth consent screen → Test users), or publish the app.
+
 Keep the client secret local; it is stored only in the app-managed rclone config.
 
 ## Notes
