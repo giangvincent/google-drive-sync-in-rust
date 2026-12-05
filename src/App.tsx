@@ -44,7 +44,9 @@ export default function App() {
       <section>
         <h2>Prerequisites</h2>
         <button onClick={() => invoke("check_prereqs").then(setPrereq)}>Recheck rclone</button>
-        <pre>{JSON.stringify(prereq, null, 2)}</pre>
+        {prereq && (
+          <p>{prereq.available ? `rclone ${prereq.version || ""}` : prereq.guidance}</p>
+        )}
       </section>
 
       <section>
@@ -71,7 +73,27 @@ export default function App() {
 
       <section>
         <h2>Status</h2>
-        <pre>{JSON.stringify(status, null, 2)}</pre>
+        {status && (
+          <div>
+            <p><strong>State:</strong> {Object.keys(status.operation_state || {})[0] || "idle"}</p>
+            <p><strong>Backup Root:</strong> {status.backup_root || "-"}</p>
+            <p><strong>Drive Backup Root:</strong> {status.drive_backup_root}</p>
+            {status.scan && (
+              <div>
+                <p><strong>Eligible files:</strong> {status.scan.eligible_count}</p>
+                <p><strong>Eligible bytes:</strong> {status.scan.eligible_bytes ?? "n/a"}</p>
+                <p><strong>Skipped repo folders:</strong> {status.scan.skipped_repo_folders}</p>
+                <p><strong>Skipped symlinks:</strong> {status.scan.skipped_symlinks}</p>
+                {status.scan.warnings?.length > 0 && <p><strong>Warnings:</strong> {status.scan.warnings.length}</p>}
+              </div>
+            )}
+            {status.last_run && (
+              <div>
+                <p><strong>Last run:</strong> transferred {status.last_run.transferred}, skipped {status.last_run.skipped}, errors {status.last_run.errors}</p>
+              </div>
+            )}
+          </div>
+        )}
         <button onClick={() => call("preview_sync")}>Preview Sync</button>
         <button onClick={() => call("start_sync")}>Start Sync</button>
         <button onClick={() => call("pause_sync")}>Pause</button>
