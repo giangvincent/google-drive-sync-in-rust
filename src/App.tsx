@@ -2,6 +2,15 @@ import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
+function formatBytes(bytes: number | null | undefined) {
+  if (bytes == null) return "n/a";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  let v = bytes;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(2)} ${units[i]}`;
+}
+
 export default function App() {
   const [status, setStatus] = useState<any>(null);
   const [logs, setLogs] = useState<string[]>([]);
@@ -81,7 +90,7 @@ export default function App() {
             {status.scan && (
               <div>
                 <p><strong>Eligible files:</strong> {status.scan.eligible_count}</p>
-                <p><strong>Eligible bytes:</strong> {status.scan.eligible_bytes ?? "n/a"}</p>
+                <p><strong>Eligible bytes:</strong> {formatBytes(status.scan.eligible_bytes)}</p>
                 <p><strong>Skipped repo folders:</strong> {status.scan.skipped_repo_folders}</p>
                 <p><strong>Skipped symlinks:</strong> {status.scan.skipped_symlinks}</p>
                 {status.scan.warnings?.length > 0 && <p><strong>Warnings:</strong> {status.scan.warnings.length}</p>}
