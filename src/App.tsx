@@ -44,11 +44,15 @@ export default function App() {
   }, []);
 
   const call = async (name: string, args?: any) => {
+    setLogs((l) => [...l, `> ${name}`]);
     try {
-      await invoke(name, args);
+      const r = await invoke(name, args);
+      setLogs((l) => [...l, `${name} ok: ${JSON.stringify(r)}`]);
       await refresh();
     } catch (e) {
-      alert(String(e));
+      const msg = String(e);
+      setLogs((l) => [...l, `${name} FAILED: ${msg}`]);
+      alert(msg);
     }
   };
 
@@ -110,10 +114,21 @@ export default function App() {
             )}
           </div>
         )}
-        <button onClick={() => call("preview_sync")}>Preview Sync</button>
-        <button onClick={() => call("start_sync")}>Start Sync</button>
-        <button onClick={() => call("pause_sync")}>Pause</button>
-        <button onClick={() => call("resume_sync")}>Resume</button>
+        {(() => {
+          const st = Object.keys(status?.operation_state || {})[0] || "idle";
+          const scanReady = st === "scan_ready";
+          const running = st === "running";
+          const paused = st === "paused";
+          return (
+            <>
+              <button disabled={!scanReady} onClick={() => call("preview_sync")}>Preview Sync</button>
+              <button disabled={!scanReady} onClick={() => call("start_sync")}>Start Sync</button>
+              <button disabled={!running} onClick={() => call("pause_sync")}>Pause</button>
+              <button disabled={!paused} onClick={() => call("resume_sync")}>Resume</button>
+              <p>Current state: {st}</p>
+            </>
+          );
+        })()}
       </section>
 
       <section>
