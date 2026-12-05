@@ -158,10 +158,14 @@ pub async fn authenticate(state: State<'_, AppState>, app: AppHandle) -> Result<
         (cid, csec, cp)
     };
     let _ = std::fs::create_dir_all(&state.app_data_dir);
-    // create remote
     let rclone = state.inner.lock().unwrap().rclone_path.clone()
         .or_else(rclone::find_rclone).ok_or("rclone not found")?;
-    // create
+    // remove any existing remote first (ignore errors)
+    let _ = tokio::process::Command::new(&rclone)
+        .args(["config", "delete", "gdrive_backup"])
+        .arg("--config").arg(&config_path)
+        .output().await;
+    // create remote
     let create_out = tokio::process::Command::new(&rclone)
         .args(["config", "create", "gdrive_backup", "drive",
                &format!("client_id={}", client_id),
@@ -179,7 +183,6 @@ pub async fn authenticate(state: State<'_, AppState>, app: AppHandle) -> Result<
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn().map_err(|e| e.to_string())?;
-    // wait
     let status = child.wait().await.map_err(|e| e.to_string())?;
     if !status.success() {
         return Err("Authentication failed".to_string());
