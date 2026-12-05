@@ -21,6 +21,17 @@ Production build:
 npm run tauri build
 ```
 
+## Getting a Google OAuth client_id and client_secret
+
+1. Go to Google Cloud Console → create/select a project.
+2. Enable the Google Drive API for the project.
+3. Configure the OAuth consent screen (External or Internal) and add your account as a test user if needed.
+4. Create credentials → OAuth client ID → Application type: Desktop app.
+5. Copy the generated Client ID and Client secret into the app's Auth section.
+6. In the app, click Authenticate to complete browser-based sign-in.
+
+Keep the client secret local; it is stored only in the app-managed rclone config.
+
 ## Notes
 
 - Git repository contents are not backed up. Any folder containing a direct-child `.git` entry is excluded entirely.
