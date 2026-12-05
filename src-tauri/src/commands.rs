@@ -160,12 +160,15 @@ pub async fn authenticate(state: State<'_, AppState>, app: AppHandle) -> Result<
     let _ = std::fs::create_dir_all(&state.app_data_dir);
     let rclone = state.inner.lock().unwrap().rclone_path.clone()
         .or_else(rclone::find_rclone).ok_or("rclone not found")?;
+    // kill stale auth webserver on port 53682
+    let _ = std::process::Command::new("pkill").args(["-f", "rclone"]).output();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     // remove any existing remote first (ignore errors)
     let _ = tokio::process::Command::new(&rclone)
         .args(["config", "delete", "gdrive_backup"])
         .arg("--config").arg(&config_path)
         .output().await;
-    // create remote
+    // create remote (triggers browser auth)
     let create_out = tokio::process::Command::new(&rclone)
         .args(["config", "create", "gdrive_backup", "drive",
                &format!("client_id={}", client_id),
@@ -175,17 +178,6 @@ pub async fn authenticate(state: State<'_, AppState>, app: AppHandle) -> Result<
         .output().await.map_err(|e| e.to_string())?;
     if !create_out.status.success() {
         return Err(String::from_utf8_lossy(&create_out.stderr).to_string());
-    }
-    // reconnect (browser auth)
-    let mut child = tokio::process::Command::new(&rclone)
-        .args(["config", "reconnect", "gdrive_backup:", "--config"])
-        .arg(&config_path)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn().map_err(|e| e.to_string())?;
-    let status = child.wait().await.map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err("Authentication failed".to_string());
     }
     // mark auth ready
     let mut st = state.inner.lock().unwrap();
