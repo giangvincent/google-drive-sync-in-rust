@@ -29,7 +29,14 @@ export default function App() {
 
   useEffect(() => {
     invoke("check_prereqs").then(setPrereq).catch(console.error);
-    refresh();
+    (async () => {
+      try {
+        const s: any = await invoke("get_status");
+        setStatus(s);
+        if (s?.backup_root) setBackupRoot(s.backup_root);
+        if (s?.drive_backup_root) setDriveRoot(s.drive_backup_root);
+      } catch (e) { console.error(e); }
+    })();
     const un = listen("rclone-progress", (e) => {
       setLogs((l) => [...l, String(e.payload)]);
     });
