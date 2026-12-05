@@ -1,0 +1,87 @@
+import { useState, useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+export default function App() {
+  const [status, setStatus] = useState<any>(null);
+  const [logs, setLogs] = useState<string[]>([]);
+  const [backupRoot, setBackupRoot] = useState("");
+  const [driveRoot, setDriveRoot] = useState("");
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [prereq, setPrereq] = useState<any>(null);
+
+  const refresh = async () => {
+    try {
+      const s = await invoke("get_status");
+      setStatus(s);
+    } catch (e) { console.error(e); }
+  };
+
+  useEffect(() => {
+    invoke("check_prereqs").then(setPrereq).catch(console.error);
+    refresh();
+    const un = listen("rclone-progress", (e) => {
+      setLogs((l) => [...l, String(e.payload)]);
+    });
+    return () => { un.then((f) => f()); };
+  }, []);
+
+  const call = async (name: string, args?: any) => {
+    try {
+      await invoke(name, args);
+      await refresh();
+    } catch (e) {
+      alert(String(e));
+    }
+  };
+
+  return (
+    <div style={{ padding: 16, fontFamily: "sans-serif" }}>
+      <h1>Google Drive Backup</h1>
+      <p>Git repository contents are not backed up.</p>
+
+      <section>
+        <h2>Prerequisites</h2>
+        <button onClick={() => invoke("check_prereqs").then(setPrereq)}>Recheck rclone</button>
+        <pre>{JSON.stringify(prereq, null, 2)}</pre>
+      </section>
+
+      <section>
+        <h2>Backup Root</h2>
+        <input value={backupRoot} onChange={(e) => setBackupRoot(e.target.value)} placeholder="/path/to/folder" />
+        <button onClick={() => call("set_backup_root", { path: backupRoot })}>Set</button>
+        <button onClick={() => call("scan_backup_root")}>Scan</button>
+      </section>
+
+      <section>
+        <h2>Drive Backup Root</h2>
+        <input value={driveRoot} onChange={(e) => setDriveRoot(e.target.value)} placeholder="Backups/machine" />
+        <button onClick={() => call("set_drive_backup_root", { path: driveRoot })}>Set</button>
+      </section>
+
+      <section>
+        <h2>Auth</h2>
+        <input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="client_id" />
+        <input type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} placeholder="client_secret" />
+        <button onClick={() => call("save_auth_config", { clientId, clientSecret })}>Save</button>
+        <button onClick={() => call("authenticate")}>Authenticate</button>
+        <button onClick={() => call("sign_out")}>Sign out</button>
+      </section>
+
+      <section>
+        <h2>Status</h2>
+        <pre>{JSON.stringify(status, null, 2)}</pre>
+        <button onClick={() => call("preview_sync")}>Preview Sync</button>
+        <button onClick={() => call("start_sync")}>Start Sync</button>
+        <button onClick={() => call("pause_sync")}>Pause</button>
+        <button onClick={() => call("resume_sync")}>Resume</button>
+      </section>
+
+      <section>
+        <h2>Logs</h2>
+        <pre style={{ maxHeight: 200, overflow: "auto" }}>{logs.join("\n")}</pre>
+      </section>
+    </div>
+  );
+}
