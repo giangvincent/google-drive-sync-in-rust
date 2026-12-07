@@ -42,12 +42,54 @@ pub fn validate_backup_root(input: &Path) -> Result<PathBuf, String> {
     Ok(real)
 }
 
+pub const DEFAULT_EXCLUDES: &[&str] = &[".DS_Store", "Thumbs.db", "desktop.ini"];
+
 pub fn has_direct_git_child(dir: &Path) -> bool {
     dir.join(".git").exists()
 }
 
-pub fn scan(root: &Path) -> Result<(Vec<String>, ScanSummary, Vec<String>), String> {
-    // returns (files relative paths, summary without scan_id, warnings already in summary)
+#[allow(dead_code)]
+/// Minimal glob match supporting `*` and `?` on a basename.
+pub fn glob_match(pattern: &str, name: &str) -> bool {
+    // convert to bytes for simple DP
+    let p: Vec<char> = pattern.chars().collect();
+    let n: Vec<char> = name.chars().collect();
+    let (plen, nlen) = (p.len(), n.len());
+    // dp[i][j]: pattern[0..i] matches name[0..j]
+    let mut dp = vec![vec![false; nlen + 1]; plen + 1];
+    dp[0][0] = true;
+    for i in 1..=plen {
+        if p[i - 1] == '*' {
+            dp[i][0] = dp[i - 1][0];
+        } else {
+            break;
+        }
+    }
+    for i in 1..=plen {
+        for j in 1..=nlen {
+            if p[i - 1] == '*' {
+                dp[i][j] = dp[i - 1][j] || dp[i][j - 1];
+            } else if p[i - 1] == '?' || p[i - 1] == n[j - 1] {
+                dp[i][j] = dp[i - 1][j - 1];
+            }
+        }
+    }
+    dp[plen][nlen]
+}
+
+#[allow(dead_code)]
+pub fn is_excluded(name: &str, patterns: &[String]) -> bool {
+    for pat in patterns {
+        let pat = pat.trim();
+        if pat.is_empty() { continue; }
+        if glob_match(pat, name) { return true; }
+    }
+    false
+}
+
+pub fn scan(root: &Path, excludes: &[String], honor_gitignore: bool) -> Result<(Vec<String>, ScanSummary, Vec<String>), String> {
+    use ignore::gitignore::GitignoreBuilder;
+
     let mut files: Vec<String> = Vec::new();
     let mut skipped_repo_folders = 0usize;
     let mut skipped_symlinks = 0usize;
@@ -55,7 +97,45 @@ pub fn scan(root: &Path) -> Result<(Vec<String>, ScanSummary, Vec<String>), Stri
     let mut eligible_bytes: u64 = 0;
     let mut bytes_known = true;
 
-    // recursive
+    // Build root matcher from global excludes (gitignore semantics).
+    let mut root_builder = GitignoreBuilder::new(root);
+    for pat in excludes {
+        let pat = pat.trim();
+        if pat.is_empty() { continue; }
+        let _ = root_builder.add_line(None, pat);
+    }
+    let root_matcher = root_builder.build().unwrap_or_else(|_| ignore::gitignore::Gitignore::empty());
+
+    fn build_dir_matcher(dir: &Path) -> Option<ignore::gitignore::Gitignore> {
+        let mut builder = ignore::gitignore::GitignoreBuilder::new(dir);
+        let mut any = false;
+        for name in [".gitignore", ".ignore"] {
+            let p = dir.join(name);
+            if p.is_file() {
+                if builder.add(&p).is_none() {
+                    any = true;
+                } else {
+                    any = true;
+                }
+            }
+        }
+        if !any { return None; }
+        builder.build().ok()
+    }
+
+    fn is_ignored(matchers: &[ignore::gitignore::Gitignore], rel: &Path, is_dir: bool) -> bool {
+        let mut last: Option<bool> = None;
+        for m in matchers {
+            let mm = m.matched(rel, is_dir);
+            match mm {
+                ignore::Match::Ignore(_) => last = Some(true),
+                ignore::Match::Whitelist(_) => last = Some(false),
+                ignore::Match::None => {}
+            }
+        }
+        last.unwrap_or(false)
+    }
+
     fn walk(
         dir: &Path,
         root: &Path,
@@ -65,13 +145,13 @@ pub fn scan(root: &Path) -> Result<(Vec<String>, ScanSummary, Vec<String>), Stri
         warnings: &mut Vec<String>,
         bytes: &mut u64,
         bytes_known: &mut bool,
+        honor_gitignore: bool,
+        matchers: &mut Vec<ignore::gitignore::Gitignore>,
     ) {
-        // if this dir has direct .git child, prune as repo folder
         if has_direct_git_child(dir) && dir != root {
             *skipped_repo += 1;
             return;
         }
-        // root itself checked by validate; but if root had .git blocked earlier.
         let entries = match fs::read_dir(dir) {
             Ok(e) => e,
             Err(e) => {
@@ -79,6 +159,24 @@ pub fn scan(root: &Path) -> Result<(Vec<String>, ScanSummary, Vec<String>), Stri
                 return;
             }
         };
+
+        // push per-dir matcher if honor_gitignore and ignore file present
+        let pushed = if honor_gitignore {
+            // root-level handled by caller; for subdirs build matcher
+            if dir != root {
+                if let Some(m) = build_dir_matcher(dir) {
+                    matchers.push(m);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
         for entry in entries {
             let entry = match entry {
                 Ok(e) => e,
@@ -99,40 +197,54 @@ pub fn scan(root: &Path) -> Result<(Vec<String>, ScanSummary, Vec<String>), Stri
                 *skipped_sym += 1;
                 continue;
             }
+            let rel = match path.strip_prefix(root) {
+                Ok(r) => r.to_path_buf(),
+                Err(_) => continue,
+            };
             if ft.is_dir() {
-                // check if direct child .git -> repo folder
                 if path.join(".git").exists() {
                     *skipped_repo += 1;
-                    continue; // prune
+                    continue;
                 }
-                walk(&path, root, files, skipped_repo, skipped_sym, warnings, bytes, bytes_known);
+                if is_ignored(matchers, &rel, true) {
+                    continue;
+                }
+                walk(&path, root, files, skipped_repo, skipped_sym, warnings, bytes, bytes_known, honor_gitignore, matchers);
             } else if ft.is_file() {
-                let rel = match path.strip_prefix(root) {
-                    Ok(r) => r.to_string_lossy().replace('\\', "/"),
-                    Err(_) => continue,
-                };
-                files.push(rel);
-                // cheap bytes
+                if is_ignored(matchers, &rel, false) {
+                    continue;
+                }
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                files.push(rel_str);
                 if let Ok(meta) = fs::metadata(&path) {
                     *bytes += meta.len();
                 } else {
                     *bytes_known = false;
                 }
-            } else {
-                // other (fifo etc) skip
             }
+        }
+
+        if pushed {
+            matchers.pop();
         }
     }
 
-    // root-level repo check already done by validate; but scan should also handle if root has .git? validate blocks. Still, if root itself has .git, treat as blocked not scan. We assume validated.
     if root.join(".git").exists() {
         return Err("Backup Root contains a .git entry".to_string());
     }
-    walk(root, root, &mut files, &mut skipped_repo_folders, &mut skipped_symlinks, &mut warnings, &mut eligible_bytes, &mut bytes_known);
+
+    let mut matchers: Vec<ignore::gitignore::Gitignore> = vec![root_matcher];
+    if honor_gitignore {
+        if let Some(m) = build_dir_matcher(root) {
+            matchers.push(m);
+        }
+    }
+
+    walk(root, root, &mut files, &mut skipped_repo_folders, &mut skipped_symlinks, &mut warnings, &mut eligible_bytes, &mut bytes_known, honor_gitignore, &mut matchers);
 
     files.sort();
     let summary = ScanSummary {
-        scan_id: String::new(), // filled by caller
+        scan_id: String::new(),
         eligible_count: files.len(),
         eligible_bytes: if bytes_known { Some(eligible_bytes) } else { None },
         skipped_repo_folders,
@@ -170,7 +282,7 @@ mod tests {
         // symlink
         #[cfg(unix)]
         let _ = std::os::unix::fs::symlink(root.join("a.txt"), root.join("link.txt"));
-        let (files, summary, _w) = scan(root).unwrap();
+        let (files, summary, _w) = scan(root, &[], true).unwrap();
         assert!(files.contains(&"a.txt".to_string()));
         assert!(!files.iter().any(|f| f.starts_with("repo/")));
         assert_eq!(summary.skipped_repo_folders, 1);
@@ -183,7 +295,7 @@ mod tests {
         let t = make_temp();
         let root = t.path();
         fs::write(root.join(".hidden"), "x").unwrap();
-        let (files, _, _) = scan(root).unwrap();
+        let (files, _, _) = scan(root, &[], true).unwrap();
         assert!(files.contains(&".hidden".to_string()));
     }
 }

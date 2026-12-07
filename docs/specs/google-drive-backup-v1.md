@@ -31,7 +31,7 @@ Build a cross-platform desktop app (macOS, Windows, Linux) using Tauri v2 with a
 19. As a personal user, I want rclone-dependent actions blocked when `rclone` is unavailable, so that the app does not fail ambiguously.
 20. As a personal user, I want to provide my own Google OAuth Desktop `client_id` and `client_secret`, so that no credentials are embedded in the app or repository.
 21. As a personal user, I want the app to store auth/config in an isolated app-managed rclone config, so that my default rclone config is never modified.
-22. As a personal user, I want the app to use a fixed remote name `gdrive_backup` and `drive` scope, so that configuration is simple and predictable.
+22. As a personal user, I want the app to use a fixed remote name `gdrive_backup` and `drive.file` scope, so that configuration is simple and predictable.
 23. As a personal user, I want browser-based authentication from the app, so that I can sign in to Google Drive with minimal setup.
 24. As a personal user, I want Sign out/Remove local config, so that I can clear local credentials/tokens from the app-managed config.
 25. As a personal user, I want secrets/tokens kept only in the isolated app-managed config and never written to app state/logs, so that sensitive data exposure is minimized.
@@ -79,7 +79,7 @@ Build a cross-platform desktop app (macOS, Windows, Linux) using Tauri v2 with a
 - **ADR alignment**:
   - ADR 0001: any direct-child `.git` entry (dir or file) marks Repo Folder; skip entire Repo Folder. Backup Root blocked if it has direct-child `.git` or is inside any ancestor git repo (`.git` dir/file). UI/docs must clearly state git repo contents are not backed up.
   - ADR 0002: system-installed `rclone` CLI per run; app passes `--files-from`; rclone owns diff/existence/upload/retries. No RC daemon in v1.
-  - ADR 0003: no embedded Google OAuth credentials; app-managed isolated rclone config in OS app data dir; fixed remote `gdrive_backup`; `drive` scope; browser auth; local-only secrets.
+  - ADR 0003: no embedded Google OAuth credentials; app-managed isolated rclone config in OS app data dir; fixed remote `gdrive_backup`; `drive.file` scope; browser auth; local-only secrets.
 - **Test seams (confirmed)**:
   1. Primary seam: Tauri/Rust command/use-case boundary (`check_prereqs`, `save_auth_config`, `authenticate`, `scan_backup_root`, `preview_sync`, `start_sync`, `pause_sync`, `resume_sync`, `get_status`, `sign_out`, and supporting status/query commands as needed).
   2. Scanner seam: local scan/validation rule engine producing frozen Eligible File list + summary/warnings.
@@ -113,7 +113,7 @@ Rules:
 - **Pause/resume**: Pause kills rclone child process; mark Paused. Resume spawns new rclone copy with same frozen files-from/settings. No byte-level durable checkpoint owned by app. After app restart/crash/quit interruption, require Rescan and Start Sync; UI must explain rerun is incremental because rclone skips unchanged files.
 - **Process lifecycle**: one active child operation at a time. App quit during active sync prompts Stop-and-quit/Cancel; Stop kills child process, marks interrupted, persists summary.
 - **State persistence**: app data dir stores app state (selected root, Drive Backup Root, last scan summary metadata, last run summary, UI-minimal prefs), last-run error log, and isolated `rclone.conf`. Temp dir stores ephemeral `--files-from`. No secrets/tokens in app state/logs.
-- **Auth wizard**: fields `client_id`, `client_secret` (masked); actions Authenticate in Browser, Sign out/Remove local config, Re-authenticate. Write config only to isolated app-managed rclone config. Fixed remote `gdrive_backup`, `drive` scope. Never log secrets.
+- **Auth wizard**: fields `client_id`, `client_secret` (masked); actions Authenticate in Browser, Sign out/Remove local config, Re-authenticate. Write config only to isolated app-managed rclone config. Fixed remote `gdrive_backup`, `drive.file` scope. Never log secrets.
 - **Drive Backup Root**: plain remote path relative to Drive root; default `Backups/<machine-name>`; editable; create-if-missing behavior delegated to rclone/path handling where possible; invalid paths surfaced clearly.
 - **Error handling**: continue on per-file errors; record/surface failed files and reasons. Auth errors produce clear Re-authenticate CTA. Path collision/type mismatch fails affected file, continues. Missing/unreadable/invalid Backup Root blocks action with clear error.
 - **UI**: single window. Sections: prerequisites/auth status, Backup Root picker, Drive Backup Root, Scan summary, Preview Sync, Start/Pause/Resume, live stats, warnings/errors, last-run summary. Buttons disabled by state. Wording avoids implying durable byte-level resume.

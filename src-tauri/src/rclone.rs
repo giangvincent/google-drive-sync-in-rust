@@ -58,10 +58,13 @@ pub fn copy_args(
         "--files-from".to_string(),
         files_from.to_string_lossy().to_string(),
     ];
-    // stats flags
+    // stats flags: emit at NOTICE so stats are not filtered out by the default
+    // NOTICE log level (see research/rclone-progress-output.md); drop
+    // --stats-one-line so the final block carries transferred/skipped counts.
     args.push("--stats".to_string());
     args.push("1s".to_string());
-    args.push("--stats-one-line".to_string());
+    args.push("--stats-log-level".to_string());
+    args.push("NOTICE".to_string());
     if dry_run {
         args.push("--dry-run".to_string());
     }

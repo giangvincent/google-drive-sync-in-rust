@@ -26,6 +26,11 @@ pub fn run() {
                     inner.drive_backup_root = dr;
                 }
                 inner.client_id = persisted.client_id;
+                inner.client_secret = persisted.client_secret;
+                if !persisted.exclude_patterns.is_empty() {
+                    inner.exclude_patterns = persisted.exclude_patterns;
+                }
+                inner.honor_gitignore = persisted.honor_gitignore;
                 inner.last_run = persisted.last_run;
                 inner.last_error_log = persisted.last_error_log;
                 inner.scan = None;
@@ -48,7 +53,10 @@ pub fn run() {
                         backup_root: inner.backup_root.as_ref().map(|p| p.to_string_lossy().to_string()),
                         drive_backup_root: Some(inner.drive_backup_root.clone()),
                         client_id: inner.client_id.clone(),
-                        has_auth: inner.client_id.is_some(),
+                        client_secret: inner.client_secret.clone(),
+                        exclude_patterns: inner.exclude_patterns.clone(),
+                        honor_gitignore: inner.honor_gitignore,
+                        has_auth: inner.client_id.is_some() && config::has_auth_token(&state.app_data_dir),
                         last_run: inner.last_run.clone(),
                         last_error_log: inner.last_error_log.clone(),
                     };
@@ -63,6 +71,8 @@ pub fn run() {
             commands::set_drive_backup_root,
             commands::scan_backup_root,
             commands::save_auth_config,
+            commands::set_exclude_patterns,
+            commands::set_honor_gitignore,
             commands::authenticate,
             commands::sign_out,
             commands::preview_sync,

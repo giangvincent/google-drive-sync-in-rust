@@ -45,3 +45,24 @@ pub fn ensure_dirs(app_data: &Path, temp: &Path) {
     let _ = std::fs::create_dir_all(app_data);
     let _ = std::fs::create_dir_all(temp);
 }
+
+pub fn has_auth_token(app_data: &Path) -> bool {
+    let p = rclone_config_path(app_data);
+    let Ok(content) = std::fs::read_to_string(&p) else { return false; };
+    let mut in_section = false;
+    for line in content.lines() {
+        let t = line.trim();
+        if t.starts_with('[') && t.ends_with(']') {
+            in_section = t == "[gdrive_backup]";
+            continue;
+        }
+        if in_section {
+            if let Some((k, v)) = t.split_once('=') {
+                if k.trim() == "token" && !v.trim().is_empty() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}

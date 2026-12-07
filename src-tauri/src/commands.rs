@@ -20,6 +20,9 @@ pub struct AppStatus {
     pub scan: Option<ScanSummary>,
     pub last_run: Option<RunSummary>,
     pub auth_ready: bool,
+    pub has_credentials: bool,
+    pub exclude_patterns: Vec<String>,
+    pub honor_gitignore: bool,
     pub rclone_available: bool,
 }
 
@@ -39,13 +42,18 @@ pub fn check_prereqs(state: State<AppState>) -> PrereqStatus {
 #[tauri::command]
 pub fn get_status(state: State<AppState>) -> AppStatus {
     let st = state.inner.lock().unwrap();
+    let has_creds = st.client_id.is_some() && st.client_secret.is_some();
+    let auth_ready = has_creds && config::has_auth_token(&state.app_data_dir);
     AppStatus {
         operation_state: st.operation_state.clone(),
         backup_root: st.backup_root.as_ref().map(|p| p.to_string_lossy().to_string()),
         drive_backup_root: st.drive_backup_root.clone(),
         scan: st.scan.as_ref().map(|s| s.summary.clone()),
         last_run: st.last_run.clone(),
-        auth_ready: st.client_id.is_some() && config::rclone_config_path(&state.app_data_dir).exists(),
+        auth_ready,
+        has_credentials: has_creds,
+        exclude_patterns: st.exclude_patterns.clone(),
+        honor_gitignore: st.honor_gitignore,
         rclone_available: st.rclone_path.is_some() || rclone::find_rclone().is_some(),
     }
 }
@@ -63,7 +71,10 @@ pub fn set_backup_root(state: State<AppState>, path: String) -> Result<String, S
         backup_root: Some(real.to_string_lossy().to_string()),
         drive_backup_root: Some(st.drive_backup_root.clone()),
         client_id: st.client_id.clone(),
-        has_auth: st.client_id.is_some(),
+        client_secret: st.client_secret.clone(),
+        has_auth: config::has_auth_token(&state.app_data_dir),
+        exclude_patterns: st.exclude_patterns.clone(),
+        honor_gitignore: st.honor_gitignore,
         last_run: st.last_run.clone(),
         last_error_log: st.last_error_log.clone(),
     };
@@ -81,7 +92,52 @@ pub fn set_drive_backup_root(state: State<AppState>, path: String) -> Result<(),
         backup_root: st.backup_root.as_ref().map(|p| p.to_string_lossy().to_string()),
         drive_backup_root: Some(st.drive_backup_root.clone()),
         client_id: st.client_id.clone(),
-        has_auth: st.client_id.is_some(),
+        client_secret: st.client_secret.clone(),
+        has_auth: config::has_auth_token(&state.app_data_dir),
+        exclude_patterns: st.exclude_patterns.clone(),
+        honor_gitignore: st.honor_gitignore,
+        last_run: st.last_run.clone(),
+        last_error_log: st.last_error_log.clone(),
+    };
+    config::save_state(&state.app_data_dir, &ps);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_exclude_patterns(state: State<AppState>, patterns: Vec<String>) -> Result<(), String> {
+    let mut st = state.inner.lock().unwrap();
+    st.exclude_patterns = patterns;
+    st.scan = None;
+    st.operation_state = OperationState::ScanStale;
+    let ps = crate::state::PersistedState {
+        backup_root: st.backup_root.as_ref().map(|p| p.to_string_lossy().to_string()),
+        drive_backup_root: Some(st.drive_backup_root.clone()),
+        client_id: st.client_id.clone(),
+        client_secret: st.client_secret.clone(),
+        exclude_patterns: st.exclude_patterns.clone(),
+        honor_gitignore: st.honor_gitignore,
+        has_auth: config::has_auth_token(&state.app_data_dir),
+        last_run: st.last_run.clone(),
+        last_error_log: st.last_error_log.clone(),
+    };
+    config::save_state(&state.app_data_dir, &ps);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_honor_gitignore(state: State<AppState>, honor: bool) -> Result<(), String> {
+    let mut st = state.inner.lock().unwrap();
+    st.honor_gitignore = honor;
+    st.scan = None;
+    st.operation_state = OperationState::ScanStale;
+    let ps = crate::state::PersistedState {
+        backup_root: st.backup_root.as_ref().map(|p| p.to_string_lossy().to_string()),
+        drive_backup_root: Some(st.drive_backup_root.clone()),
+        client_id: st.client_id.clone(),
+        client_secret: st.client_secret.clone(),
+        exclude_patterns: st.exclude_patterns.clone(),
+        honor_gitignore: st.honor_gitignore,
+        has_auth: config::has_auth_token(&state.app_data_dir),
         last_run: st.last_run.clone(),
         last_error_log: st.last_error_log.clone(),
     };
@@ -97,7 +153,9 @@ pub fn scan_backup_root(state: State<AppState>) -> Result<ScanSummary, String> {
     };
     // validate again
     let real = scanner::validate_backup_root(&root)?;
-    let (files, mut summary, _warnings) = scanner::scan(&real)?;
+    let excludes = state.inner.lock().unwrap().exclude_patterns.clone();
+    let honor = state.inner.lock().unwrap().honor_gitignore;
+    let (files, mut summary, _warnings) = scanner::scan(&real, &excludes, honor)?;
     let scan_id = uuid::Uuid::new_v4().to_string();
     summary.scan_id = scan_id.clone();
     // write files-from temp file
@@ -120,7 +178,10 @@ pub fn scan_backup_root(state: State<AppState>) -> Result<ScanSummary, String> {
         backup_root: st.backup_root.as_ref().map(|p| p.to_string_lossy().to_string()),
         drive_backup_root: Some(st.drive_backup_root.clone()),
         client_id: st.client_id.clone(),
-        has_auth: st.client_id.is_some(),
+        client_secret: st.client_secret.clone(),
+        has_auth: config::has_auth_token(&state.app_data_dir),
+        exclude_patterns: st.exclude_patterns.clone(),
+        honor_gitignore: st.honor_gitignore,
         last_run: st.last_run.clone(),
         last_error_log: st.last_error_log.clone(),
     };
@@ -140,7 +201,10 @@ pub fn save_auth_config(state: State<AppState>, client_id: String, client_secret
         backup_root: st.backup_root.as_ref().map(|p| p.to_string_lossy().to_string()),
         drive_backup_root: Some(st.drive_backup_root.clone()),
         client_id: st.client_id.clone(),
-        has_auth: false,
+        client_secret: st.client_secret.clone(),
+        has_auth: config::has_auth_token(&state.app_data_dir),
+        exclude_patterns: st.exclude_patterns.clone(),
+        honor_gitignore: st.honor_gitignore,
         last_run: st.last_run.clone(),
         last_error_log: st.last_error_log.clone(),
     };
@@ -168,16 +232,33 @@ pub async fn authenticate(state: State<'_, AppState>, app: AppHandle) -> Result<
         .args(["config", "delete", "gdrive_backup"])
         .arg("--config").arg(&config_path)
         .output().await;
-    // create remote (triggers browser auth)
-    let create_out = tokio::process::Command::new(&rclone)
+    // create remote (triggers browser auth); timeout so we don't hang forever
+    let create_future = tokio::process::Command::new(&rclone)
         .args(["config", "create", "gdrive_backup", "drive",
                &format!("client_id={}", client_id),
                &format!("client_secret={}", client_secret),
-               "scope=drive"])
+               "scope=drive.file"])
         .arg("--config").arg(&config_path)
-        .output().await.map_err(|e| e.to_string())?;
+        .output();
+    let create_out = match tokio::time::timeout(std::time::Duration::from_secs(300), create_future).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => return Err(e.to_string()),
+        Err(_) => {
+            let _ = std::process::Command::new("pkill").args(["-f", "rclone"]).output();
+            return Err("Authentication timed out. Make sure your Google Cloud OAuth client has the redirect URI http://127.0.0.1:53682/ authorized, then retry.".to_string());
+        }
+    };
     if !create_out.status.success() {
-        return Err(String::from_utf8_lossy(&create_out.stderr).to_string());
+        let stderr = String::from_utf8_lossy(&create_out.stderr).to_string();
+        return Err(if stderr.trim().is_empty() {
+            "rclone config create failed".to_string()
+        } else {
+            stderr
+        });
+    }
+    // verify a token was actually stored; otherwise OAuth didn't complete
+    if !config::has_auth_token(&state.app_data_dir) {
+        return Err("OAuth did not complete (no token saved). Ensure your Google Cloud OAuth client has the authorized redirect URI http://127.0.0.1:53682/ and that you completed the browser sign-in, then retry.".to_string());
     }
     // mark auth ready
     let mut st = state.inner.lock().unwrap();
@@ -186,7 +267,10 @@ pub async fn authenticate(state: State<'_, AppState>, app: AppHandle) -> Result<
         backup_root: st.backup_root.as_ref().map(|p| p.to_string_lossy().to_string()),
         drive_backup_root: Some(st.drive_backup_root.clone()),
         client_id: st.client_id.clone(),
+        client_secret: st.client_secret.clone(),
         has_auth: true,
+        exclude_patterns: st.exclude_patterns.clone(),
+        honor_gitignore: st.honor_gitignore,
         last_run: st.last_run.clone(),
         last_error_log: st.last_error_log.clone(),
     };
@@ -208,7 +292,10 @@ pub fn sign_out(state: State<AppState>) -> Result<(), String> {
         backup_root: st.backup_root.as_ref().map(|p| p.to_string_lossy().to_string()),
         drive_backup_root: Some(st.drive_backup_root.clone()),
         client_id: None,
+        client_secret: None,
         has_auth: false,
+        exclude_patterns: st.exclude_patterns.clone(),
+        honor_gitignore: st.honor_gitignore,
         last_run: st.last_run.clone(),
         last_error_log: st.last_error_log.clone(),
     };
@@ -227,7 +314,7 @@ pub async fn start_sync(state: State<'_, AppState>, app: AppHandle) -> Result<Ru
 }
 
 async fn do_run(app: AppHandle, state: State<'_, AppState>, dry_run: bool) -> Result<RunSummary, String> {
-    let (backup_root, remote_dest, config_path, files_from, rclone, scan_id) = {
+    let (backup_root, remote_dest, config_path, files_from, rclone, scan_id, eligible_count) = {
         let st = state.inner.lock().unwrap();
         let scan = st.scan.as_ref().ok_or("No valid scan")?;
         let br = scan.backup_root.clone();
@@ -236,7 +323,8 @@ async fn do_run(app: AppHandle, state: State<'_, AppState>, dry_run: bool) -> Re
         let cp = config::rclone_config_path(&state.app_data_dir);
         let rc = st.rclone_path.clone().or_else(rclone::find_rclone).ok_or("rclone not found")?;
         let sid = scan.scan_id.clone();
-        (br, rd, cp, ff, rc, sid)
+        let ec = scan.summary.eligible_count;
+        (br, rd, cp, ff, rc, sid, ec)
     };
     let args = rclone::copy_args(&backup_root, &remote_dest, &config_path, &files_from, dry_run);
     {
@@ -259,6 +347,7 @@ async fn do_run(app: AppHandle, state: State<'_, AppState>, dry_run: bool) -> Re
     }
     let app_clone = app.clone();
     let mut errors: Vec<String> = Vec::new();
+    let mut transferred_files: usize = 0;
     // drain stdout concurrently
     if let Some(out) = stdout {
         let appc = app_clone.clone();
@@ -276,8 +365,28 @@ async fn do_run(app: AppHandle, state: State<'_, AppState>, dry_run: bool) -> Re
         let mut reader = BufReader::new(err).lines();
         while let Ok(Some(line)) = reader.next_line().await {
             let _ = app_clone.emit("rclone-progress", line.clone());
-            if !line.trim().is_empty() {
-                errors.push(line);
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                // errors are ERROR-level lines; retry notices are not separate failures
+                let is_error = line.contains("ERROR :") || line.contains("ERROR:");
+                let is_retry = line.contains("Attempt ") && line.contains("failed with");
+                if is_error && !is_retry {
+                    errors.push(line.clone());
+                }
+            }
+            // track completed file count from "Transferred: N / M" (file-count lines only)
+            if let Some(pos) = line.find("Transferred:") {
+                let rest = line[pos + "Transferred:".len()..].trim_start();
+                if let Some(slash) = rest.find('/') {
+                    let left = rest[..slash].trim();
+                    let right = rest[slash + 1..].trim_start();
+                    let right_digits: String = right.chars().take_while(|c| c.is_ascii_digit()).collect();
+                    if !left.is_empty() && left.chars().all(|c| c.is_ascii_digit()) && !right_digits.is_empty() {
+                        if let Ok(n) = left.parse::<usize>() {
+                            transferred_files = n;
+                        }
+                    }
+                }
             }
         }
     }
@@ -298,10 +407,11 @@ async fn do_run(app: AppHandle, state: State<'_, AppState>, dry_run: bool) -> Re
         st.child = None;
     }
     let run_id = uuid::Uuid::new_v4().to_string();
+    let skipped = eligible_count.saturating_sub(transferred_files).saturating_sub(errors.len());
     let summary = RunSummary {
         run_id: run_id.clone(),
-        transferred: 0,
-        skipped: 0,
+        transferred: transferred_files,
+        skipped,
         errors: errors.len(),
         error_details: errors.clone(),
         interrupted: false,
@@ -322,7 +432,10 @@ async fn do_run(app: AppHandle, state: State<'_, AppState>, dry_run: bool) -> Re
         backup_root: st.backup_root.as_ref().map(|p| p.to_string_lossy().to_string()),
         drive_backup_root: Some(st.drive_backup_root.clone()),
         client_id: st.client_id.clone(),
-        has_auth: st.client_id.is_some(),
+        client_secret: st.client_secret.clone(),
+        has_auth: config::has_auth_token(&state.app_data_dir),
+        exclude_patterns: st.exclude_patterns.clone(),
+        honor_gitignore: st.honor_gitignore,
         last_run: st.last_run.clone(),
         last_error_log: st.last_error_log.clone(),
     };

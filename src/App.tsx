@@ -14,10 +14,13 @@ function formatBytes(bytes: number | null | undefined) {
 export default function App() {
   const [status, setStatus] = useState<any>(null);
   const [logs, setLogs] = useState<string[]>([]);
+  const [progress, setProgress] = useState("");
   const [backupRoot, setBackupRoot] = useState("");
   const [driveRoot, setDriveRoot] = useState("");
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
+  const [excludeText, setExcludeText] = useState("");
+  const [honorGitignore, setHonorGitignore] = useState(true);
   const [prereq, setPrereq] = useState<any>(null);
 
   const refresh = async () => {
@@ -35,10 +38,16 @@ export default function App() {
         setStatus(s);
         if (s?.backup_root) setBackupRoot(s.backup_root);
         if (s?.drive_backup_root) setDriveRoot(s.drive_backup_root);
+        if (s?.exclude_patterns) setExcludeText((s.exclude_patterns as string[]).join("\n"));
+        if (typeof s?.honor_gitignore === "boolean") setHonorGitignore(s.honor_gitignore);
       } catch (e) { console.error(e); }
     })();
     const un = listen("rclone-progress", (e) => {
-      setLogs((l) => [...l, String(e.payload)]);
+      const msg = String(e.payload);
+      setLogs((l) => [...l, msg]);
+      if (/Transferred:\s*[\d.]+\s*\w+\s*\/\s*[\d.]+\s*\w+,\s*\d+%/.test(msg)) {
+        setProgress(msg.trim());
+      }
     });
     return () => { un.then((f) => f()); };
   }, []);
@@ -84,13 +93,42 @@ export default function App() {
 
       <section>
         <h2>Auth</h2>
+        <p>
+          Status: {status?.auth_ready ? "Authenticated" : status?.has_credentials ? "Credentials saved — click Authenticate" : "No credentials"}
+        </p>
         <input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="client_id" />
         <input type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} placeholder="client_secret" />
         <button onClick={() => call("save_auth_config", { clientId, clientSecret })}>Save</button>
         <button onClick={() => call("authenticate")}>Authenticate</button>
         <button onClick={() => call("sign_out")}>Sign out</button>
+
+        <details style={{ marginTop: 8 }}>
+          <summary>Google Cloud setup (one-time)</summary>
+          <ol>
+            <li>Open Google Cloud Console → APIs &amp; Services → Credentials.</li>
+            <li>Create an OAuth client ID. Recommended type: <strong>Desktop app</strong> (no redirect URI registration needed).</li>
+            <li>If you use type <strong>Web application</strong> instead, add <code>http://127.0.0.1:53682/</code> under "Authorized redirect URIs".</li>
+            <li>Set the project publishing status to <strong>Personal mode</strong> (single owner) to avoid the "unverified app" block and 7-day token expiry. Avoid Testing mode unless you need multi-account testing.</li>
+            <li>This app requests the <code>drive.file</code> scope (only files it creates), which is non-sensitive and needs no verification. Do not change it to <code>drive</code> unless you must read pre-existing files.</li>
+            <li>Copy the Client ID and Client Secret above, then click Save.</li>
+            <li>Click Authenticate; a browser window opens — complete sign-in.</li>
+          </ol>
+          <button onClick={() => window.open("https://console.cloud.google.com/apis/credentials", "_blank")}>
+            Open Google Cloud Console
+          </button>
+        </details>
       </section>
 
+      <section>
+        <h2>Exclusions</h2>
+        <p>Ignore patterns (gitignore syntax), one per line. Applies to files and folders. Defaults always applied.</p>
+        <label>
+          <input type="checkbox" checked={honorGitignore} onChange={(e) => { setHonorGitignore(e.target.checked); call("set_honor_gitignore", { honor: e.target.checked }); }} />
+          Honor .gitignore / .ignore files in folders
+        </label>
+        <textarea value={excludeText} onChange={(e) => setExcludeText(e.target.value)} rows={4} style={{ width: "100%" }} />
+        <button onClick={() => call("set_exclude_patterns", { patterns: excludeText.split("\n").map((s) => s.trim()).filter(Boolean) })}>Save Exclusions</button>
+      </section>
       <section>
         <h2>Status</h2>
         {status && (
@@ -133,6 +171,7 @@ export default function App() {
 
       <section>
         <h2>Logs</h2>
+        {progress && <p style={{ margin: "4px 0", fontWeight: "bold" }}>{progress}</p>}
         <pre style={{ maxHeight: 200, overflow: "auto" }}>{logs.join("\n")}</pre>
       </section>
     </div>

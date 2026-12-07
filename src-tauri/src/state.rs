@@ -41,16 +41,39 @@ pub struct RunSummary {
     pub interrupted: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedState {
     pub backup_root: Option<String>,
     pub drive_backup_root: Option<String>,
     pub client_id: Option<String>,
+    #[serde(default)]
+    pub client_secret: Option<String>,
     pub has_auth: bool,
+    #[serde(default)]
+    pub exclude_patterns: Vec<String>,
+    #[serde(default = "default_honor_gitignore")]
+    pub honor_gitignore: bool,
     pub last_run: Option<RunSummary>,
     pub last_error_log: Vec<String>,
 }
 
+fn default_honor_gitignore() -> bool { true }
+
+impl Default for PersistedState {
+    fn default() -> Self {
+        Self {
+            backup_root: None,
+            drive_backup_root: None,
+            client_id: None,
+            client_secret: None,
+            has_auth: false,
+            exclude_patterns: Vec::new(),
+            honor_gitignore: true,
+            last_run: None,
+            last_error_log: Vec::new(),
+        }
+    }
+}
 #[derive(Debug)]
 pub struct FrozenScan {
     pub scan_id: String,
@@ -71,6 +94,8 @@ pub struct AppStateInner {
     pub drive_backup_root: String,
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
+    pub exclude_patterns: Vec<String>,
+    pub honor_gitignore: bool,
     pub operation_state: OperationState,
     pub scan: Option<FrozenScan>,
     pub last_run: Option<RunSummary>,
@@ -86,6 +111,8 @@ impl AppState {
         let drive_default = format!("Backups/{}", hostname());
         let mut inner = AppStateInner::default();
         inner.drive_backup_root = drive_default;
+        inner.exclude_patterns = crate::scanner::DEFAULT_EXCLUDES.iter().map(|s| s.to_string()).collect();
+        inner.honor_gitignore = true;
         Self {
             inner: Mutex::new(inner),
             app_data_dir,
